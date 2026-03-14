@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>呪術廻戦</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;700;900&display=swap');
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#000;overflow:hidden;width:100vw;height:100vh;font-family:'Noto Serif JP',serif}
+  canvas{position:absolute;top:0;left:0;width:100%;height:100%}
+  #fx{pointer-events:none}
+  video{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+  #gd{position:absolute;top:16px;left:16px;z-index:20}
+  #gn{font-size:1.9rem;font-weight:900;color:#c084fc;text-shadow:0 0 30px #a855f7,0 0 60px #7c3aed;letter-spacing:.05em;min-height:2.5rem;transition:color .3s,text-shadow .3s}
+  #gs{font-size:.75rem;color:rgba(255,255,255,.4);margin-top:3px;letter-spacing:.1em;text-transform:uppercase}
+  #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#000;z-index:100;gap:14px;transition:opacity .6s}
+  #lt{font-size:2.4rem;font-weight:900;color:#c084fc;text-shadow:0 0 40px #a855f7;letter-spacing:.2em}
+  #ls{color:rgba(255,255,255,.4);font-size:.8rem;letter-spacing:.2em;text-transform:uppercase}
+  .sp{width:32px;height:32px;border:2px solid rgba(168,85,247,.2);border-top-color:#a855f7;border-radius:50%;animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #hints{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:20;flex-wrap:wrap;justify-content:center}
+  .hint{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);padding:5px 9px;border-radius:8px;color:rgba(255,255,255,.4);font-size:.62rem;text-align:center;backdrop-filter:blur(8px)}
+  .hint .em{font-size:1.1rem;display:block;margin-bottom:2px}
+  .hint .eff{color:#c084fc;font-size:.58rem;margin-top:1px;display:block}
+  #err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#000;z-index:200;flex-direction:column;gap:10px;color:rgba(255,255,255,.6);font-size:.85rem;text-align:center;padding:20px}
+  #err strong{color:#f87171;font-size:1.1rem}
+  #err code{background:rgba(255,255,255,.07);padding:3px 8px;border-radius:4px;font-size:.75rem;color:#fbbf24}
+</style>
+</head>
+<body>
+<video id="vid" playsinline autoplay muted></video>
+<canvas id="cam"></canvas>
+<canvas id="fx"></canvas>
+<div id="gd"><div id="gn">待機中...</div><div id="gs">Raise your hand</div></div>
+<div id="hints">
+  <div class="hint"><span class="em">✋</span>Open Palm<span class="eff">Hollow Purple</span></div>
+  <div class="hint"><span class="em">✊</span>Fist<span class="eff">Black Flash</span></div>
+  <div class="hint"><span class="em">☝️</span>Point<span class="eff">Piercing Blood</span></div>
+  <div class="hint"><span class="em">✌️</span>Peace<span class="eff">Cursed Energy</span></div>
+  <div class="hint"><span class="em">🤲</span>Both Palms<span class="eff">Domain Expansion</span></div>
+</div>
+<div id="loading">
+  <div id="lt">呪術廻戦</div>
+  <div id="ls">Loading cursed techniques...</div>
+  <div class="sp"></div>
+</div>
+<div id="err">
+  <strong>⚠ Camera Error</strong>
+  <span id="errmsg">Could not access camera.</span>
+  <code id="errcode"></code>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js" crossorigin="anonymous"></script>
+<script>
+const vid=document.getElementById('vid'),camC=document.getElementById('cam'),fxC=document.getElementById('fx');
+const cc=camC.getContext('2d'),fc=fxC.getContext('2d');
+const loading=document.getElementById('loading'),errDiv=document.getElementById('err');
+const gn=document.getElementById('gn'),gs=document.getElementById('gs');
+let W,H,frame=0,particles=[],domainAlpha=0,domainActive=false,domainChars=[],prevG='';
+let handsReady=false,streaming=false;
+const GES={none:{name:'待機中...',sub:'No gesture',color:'#555'},open_palm:{name:'虚式·茈',sub:'Hollow Purple',color:'#c084fc'},fist:{name:'黒閃',sub:'Black Flash',color:'#60a5fa'},point:{name:'穿血',sub:'Piercing Blood',color:'#f87171'},peace:{name:'呪力放出',sub:'Cursed Energy',color:'#34d399'},domain:{name:'領域展開',sub:'Unlimited Void',color:'#f59e0b'}};
+const CONN=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[9,10],[10,11],[11,12],[13,14],[14,15],[15,16],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],[0,17]];
+function resize(){W=camC.width=fxC.width=window.innerWidth;H=camC.height=fxC.height=window.innerHeight;}
+window.addEventListener('resize',resize);resize();
+class P{constructor(x,y,vx,vy,r,col,decay,glow=20){Object.assign(this,{x,y,vx,vy,r,col,decay,glow,life:1})}
+tick(){this.x+=this.vx;this.y+=this.vy;this.vx*=.97;this.vy*=.97;this.life-=this.decay}
+draw(ctx){if(this.life<=0)return;ctx.save();ctx.globalAlpha=Math.max(0,this.life);ctx.fillStyle=this.col;ctx.shadowColor=this.col;ctx.shadowBlur=this.glow;ctx.beginPath();ctx.arc(this.x,this.y,Math.max(.5,this.r*this.life),0,Math.PI*2);ctx.fill();ctx.restore();}}
+function emit(x,y,type){for(let i=0;i<6;i++){const a=Math.random()*Math.PI*2,s=Math.random()*7+2;
+if(type==='purple'){const h=270+Math.random()*60-30;particles.push(new P(x+(Math.random()-.5)*20,y+(Math.random()-.5)*20,Math.cos(a)*s,Math.sin(a)*s,Math.random()*5+2,`hsl(${h},100%,70%)`,.018,28));}
+else if(type==='flash'){const h=210+Math.random()*60;particles.push(new P(x,y,Math.cos(a)*(s+2),Math.sin(a)*(s+2),Math.random()*4+1,`hsl(${h},100%,80%)`,.022,35));}
+else if(type==='curse'){const h=145+Math.random()*40;particles.push(new P(x,y,Math.cos(a)*(Math.random()*2+1),Math.sin(a)*(Math.random()*2+1),Math.random()*3+1,`hsl(${h},100%,65%)`,.028,20));}}}
+function emitPierce(tx,ty,dx,dy){for(let i=0;i<4;i++){const s=Math.random()*9+8;particles.push(new P(tx+(Math.random()-.5)*6,ty+(Math.random()-.5)*6,dx*s+(Math.random()-.5)*2,dy*s+(Math.random()-.5)*2,Math.random()*3+1,`hsl(${Math.random()*15},100%,60%)`,.02,22));}}
+function fingerUp(lms,f){const T=[0,8,12,16,20],Pr=[0,6,10,14,18];return lms[T[f]].y<lms[Pr[f]].y;}
+function thumbOut(lms){return Math.abs(lms[4].x-lms[2].x)>.055;}
+function detect(lms){const[i,m,r,p]=[1,2,3,4].map(f=>fingerUp(lms,f));const n=[i,m,r,p].filter(Boolean).length;if(n>=4)return'open_palm';if(n===0&&!thumbOut(lms))return'fist';if(i&&!m&&!r&&!p)return'point';if(i&&m&&!r&&!p)return'peace';return'none';}
+function palmCenter(lms){return[0,5,9,13,17].reduce((a,id)=>({x:a.x+(1-lms[id].x)*W/5,y:a.y+lms[id].y*H/5}),{x:0,y:0});}
+function indexDir(lms){const tx=(1-lms[8].x)*W,ty=lms[8].y*H,bx=(1-lms[5].x)*W,by=lms[5].y*H,d=Math.hypot(tx-bx,ty-by)||1;return{tx,ty,dx:(tx-bx)/d,dy:(ty-by)/d};}
+function drawHand(ctx,lms,g){const C={open_palm:'#c084fc',fist:'#60a5fa',point:'#f87171',peace:'#34d399',domain:'#f59e0b',none:'rgba(255,255,255,.2)'};const col=C[g]||C.none;ctx.save();ctx.strokeStyle=col;ctx.lineWidth=2;ctx.shadowColor=col;ctx.shadowBlur=14;CONN.forEach(([a,b])=>{ctx.beginPath();ctx.moveTo((1-lms[a].x)*W,lms[a].y*H);ctx.lineTo((1-lms[b].x)*W,lms[b].y*H);ctx.stroke();});lms.forEach((lm,i)=>{ctx.beginPath();ctx.fillStyle=i===0?'#fff':col;ctx.shadowBlur=18;ctx.arc((1-lm.x)*W,lm.y*H,i===0?5:3,0,Math.PI*2);ctx.fill();});ctx.restore();}
+const KANJI='呪術廻戦死滅回游十種影法術赤青虚式茈黒閃術式展開無量空処';
+function initDomain(){domainChars=Array.from({length:30},()=>({x:Math.random()*W,y:Math.random()*H,ch:KANJI[Math.floor(Math.random()*KANJI.length)],sz:Math.random()*20+10,spd:Math.random()*.6+.2,al:Math.random()*.2+.07}));}
+function drawDomain(){if(domainAlpha<=0)return;fc.save();fc.globalAlpha=domainAlpha*.82;fc.fillStyle='#000';fc.fillRect(0,0,W,H);domainChars.forEach(c=>{c.y-=c.spd;if(c.y<-30){c.y=H+30;c.x=Math.random()*W;c.ch=KANJI[Math.floor(Math.random()*KANJI.length)];}fc.globalAlpha=domainAlpha*c.al;fc.fillStyle='#a855f7';fc.shadowColor='#7c3aed';fc.shadowBlur=8;fc.font=`${c.sz}px 'Noto Serif JP',serif`;fc.fillText(c.ch,c.x,c.y);});const pulse=.85+Math.sin(Date.now()*.003)*.15;fc.globalAlpha=domainAlpha*pulse;fc.textAlign='center';fc.fillStyle='#f59e0b';fc.shadowColor='#f59e0b';fc.shadowBlur=50;fc.font=`bold ${Math.min(W*.09,72)}px 'Noto Serif JP',serif`;fc.fillText('領域展開',W/2,H/2-8);fc.globalAlpha=domainAlpha*pulse*.65;fc.fillStyle='#fff';fc.shadowBlur=20;fc.font=`${Math.min(W*.03,20)}px 'Noto Serif JP',serif`;fc.fillText('— Unlimited Void —',W/2,H/2+40);for(let r=0;r<3;r++){const rad=(120+r*130)*(1+Math.sin(Date.now()*.002+r)*.04);const g=fc.createRadialGradient(W/2,H/2,0,W/2,H/2,rad);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(124,58,237,${.08*domainAlpha})`);fc.globalAlpha=domainAlpha*.5;fc.fillStyle=g;fc.beginPath();fc.arc(W/2,H/2,rad,0,Math.PI*2);fc.fill();}fc.restore();}
+function onResults(results){frame++;cc.save();cc.clearRect(0,0,W,H);cc.translate(W,0);cc.scale(-1,1);cc.drawImage(results.image,0,0,W,H);cc.restore();cc.fillStyle='rgba(0,0,0,.28)';cc.fillRect(0,0,W,H);
+const allLms=results.multiHandLandmarks||[];const gestures=allLms.map(detect);
+let cur=allLms.length>=2&&gestures.every(g=>g==='open_palm')?'domain':allLms.length>0?gestures[0]:'none';
+if(cur!==prevG){const info=GES[cur]||GES.none;gn.textContent=info.name;gn.style.color=info.color;gn.style.textShadow=`0 0 30px ${info.color},0 0 60px ${info.color}80`;gs.textContent=info.sub;prevG=cur;}
+allLms.forEach((lms,hi)=>{const g=cur==='domain'?'domain':gestures[hi];drawHand(cc,lms,g);const pc=palmCenter(lms);if(g==='open_palm'&&frame%2===0)emit(pc.x,pc.y,'purple');if(g==='fist'&&frame%3===0)emit(pc.x,pc.y,'flash');if(g==='point'&&frame%2===0){const d=indexDir(lms);emitPierce(d.tx,d.ty,d.dx,d.dy);}if(g==='peace'&&frame%2===0){const lm=lms[Math.floor(Math.random()*lms.length)];emit((1-lm.x)*W,lm.y*H,'curse');}if(g==='domain'&&frame%2===0)emit(pc.x,pc.y,'purple');});
+if(cur==='domain'){if(!domainActive){domainActive=true;initDomain();}domainAlpha=Math.min(1,domainAlpha+.06);}else{domainActive=false;domainAlpha=Math.max(0,domainAlpha-.06);}}
+function loop(){requestAnimationFrame(loop);fc.clearRect(0,0,W,H);particles=particles.filter(p=>p.life>0);if(particles.length>900)particles.splice(0,particles.length-900);particles.forEach(p=>{p.tick();p.draw(fc);});drawDomain();}
+loop();
+const hands=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${f}`});
+hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.7,minTrackingConfidence:.5});
+hands.onResults(onResults);
+hands.initialize().then(()=>{handsReady=true;tryStart();}).catch(showErr);
+function tryStart(){
+  navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false})
+    .then(stream=>{vid.srcObject=stream;vid.onloadedmetadata=()=>{vid.play();streaming=true;loading.style.opacity='0';setTimeout(()=>loading.style.display='none',600);sendFrame();};})
+    .catch(showErr);
+}
+let sending=false;
+async function sendFrame(){if(!streaming||!handsReady)return;if(!sending){sending=true;await hands.send({image:vid});sending=false;}requestAnimationFrame(sendFrame);}
+function showErr(e){loading.style.display='none';errDiv.style.display='flex';document.getElementById('errmsg').textContent='Camera access failed. Make sure permissions are allowed.';document.getElementById('errcode').textContent=e?.name||e?.message||String(e)||'Unknown error';}
+</script>
+</body>
+</html>
